@@ -1,0 +1,44 @@
+name: Package Gemini Voice Python 2.1
+on:
+  push:
+    branches: [python-v2.1]
+    paths: ['.github/workflows/package-python-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: TinyASR-Windows-x64-DLL
+          run-id: 52778346563
+          github-token: ${{ github.token }}
+          path: tinyasr_assets/bin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore verified language models
+        run: python fetch_models.py
+      - name: Prepare clean Windows source package
+        shell: pwsh
+        run: |
+          $out = 'GeminiVoice-2.1-Windows'
+          New-Item -ItemType Directory -Force "$out/tinyasr_assets" | Out-Null
+          Copy-Item *.py,requirements.txt,model-sha256.txt,Install-and-Run.bat,Build-EXE.bat,README-TinyASR.txt,README.txt $out
+          Copy-Item tinyasr_assets/bin,tinyasr_assets/models -Destination "$out/tinyasr_assets" -Recurse
+          Copy-Item tinyasr_assets/native/LICENSE "$out/tinyasr_assets/LICENSE"
+          if (!(Test-Path "$out/tinyasr_assets/bin/tinyasr.dll")) { throw 'DLL missing' }
+          @'
+          Windows x64 Python source package. Run Install-and-Run.bat with Python 3.11 or 3.12 installed. The native DLL and default models are included; no Rust build is required. Build-EXE.bat is optional.
+          '@ | Set-Content "$out/START-HERE.txt"
+          python -c "import ctypes; d=ctypes.CDLL(r'GeminiVoice-2.1-Windows/tinyasr_assets/bin/tinyasr.dll'); assert d.tinyasr_version()==10"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GeminiVoice-2.1-Windows
+          path: GeminiVoice-2.1-Windows/
+          if-no-files-found: error
