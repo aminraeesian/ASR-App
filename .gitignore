@@ -1,0 +1,8 @@
+/target
+/dist
+*.log
+
+/assets/models/*.gz
+/assets/models/*.part
+.env
+.env.*

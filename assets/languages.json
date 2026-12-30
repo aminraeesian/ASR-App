@@ -1,0 +1,467 @@
+[
+  {
+    "name": "Amharic",
+    "code": "am",
+    "pack": "am.tzf"
+  },
+  {
+    "name": "Arabic",
+    "code": "ar",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Egypt)",
+    "code": "ar-EG",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Levant)",
+    "code": "ar-Levantine",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Gulf)",
+    "code": "ar-Gulf",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Iraq)",
+    "code": "ar-IQ",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Morocco)",
+    "code": "ar-MA",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Algeria)",
+    "code": "ar-DZ",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Tunisia)",
+    "code": "ar-TN",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Libya)",
+    "code": "ar-LY",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Sudan)",
+    "code": "ar-SD",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Yemen)",
+    "code": "ar-YE",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Arabic (Mauritania)",
+    "code": "ar-MR",
+    "pack": "ar.tzf"
+  },
+  {
+    "name": "Belarusian",
+    "code": "be",
+    "pack": "be.tzf"
+  },
+  {
+    "name": "Bulgarian",
+    "code": "bg",
+    "pack": "bg-sr-hr-bs-sl-mk.tzf"
+  },
+  {
+    "name": "Serbian (Cyrillic)",
+    "code": "sr",
+    "pack": "bg-sr-hr-bs-sl-mk.tzf"
+  },
+  {
+    "name": "Serbian (Latin)",
+    "code": "sr_latn",
+    "pack": "bg-sr-hr-bs-sl-mk.tzf"
+  },
+  {
+    "name": "Croatian",
+    "code": "hr",
+    "pack": "bg-sr-hr-bs-sl-mk.tzf"
+  },
+  {
+    "name": "Bosnian",
+    "code": "bs",
+    "pack": "bg-sr-hr-bs-sl-mk.tzf"
+  },
+  {
+    "name": "Slovenian",
+    "code": "sl",
+    "pack": "bg-sr-hr-bs-sl-mk.tzf"
+  },
+  {
+    "name": "Macedonian",
+    "code": "mk",
+    "pack": "bg-sr-hr-bs-sl-mk.tzf"
+  },
+  {
+    "name": "Bengali",
+    "code": "bn",
+    "pack": "bn.tzf"
+  },
+  {
+    "name": "Greek",
+    "code": "el",
+    "pack": "el.tzf"
+  },
+  {
+    "name": "Spanish",
+    "code": "es",
+    "pack": "en-es-it-pt.tzf"
+  },
+  {
+    "name": "Italian",
+    "code": "it",
+    "pack": "en-es-it-pt.tzf"
+  },
+  {
+    "name": "Portuguese",
+    "code": "pt",
+    "pack": "en-es-it-pt.tzf"
+  },
+  {
+    "name": "Khmer",
+    "code": "km",
+    "pack": "en-km.tzf"
+  },
+  {
+    "name": "English",
+    "code": "en",
+    "pack": "en-ru-uk.tzf"
+  },
+  {
+    "name": "Russian",
+    "code": "ru",
+    "pack": "en-ru-uk.tzf"
+  },
+  {
+    "name": "Ukrainian",
+    "code": "uk",
+    "pack": "en-ru-uk.tzf"
+  },
+  {
+    "name": "Persian",
+    "code": "fa",
+    "pack": "fa.tzf"
+  },
+  {
+    "name": "French",
+    "code": "fr",
+    "pack": "fr-de.tzf"
+  },
+  {
+    "name": "German",
+    "code": "de",
+    "pack": "fr-de.tzf"
+  },
+  {
+    "name": "Gujarati",
+    "code": "gu",
+    "pack": "gu-bn-pa-si-or-as.tzf"
+  },
+  {
+    "name": "Punjabi",
+    "code": "pa",
+    "pack": "gu-bn-pa-si-or-as.tzf"
+  },
+  {
+    "name": "Sinhala",
+    "code": "si",
+    "pack": "gu-bn-pa-si-or-as.tzf"
+  },
+  {
+    "name": "Odia",
+    "code": "or",
+    "pack": "gu-bn-pa-si-or-as.tzf"
+  },
+  {
+    "name": "Assamese",
+    "code": "as",
+    "pack": "gu-bn-pa-si-or-as.tzf"
+  },
+  {
+    "name": "Hebrew",
+    "code": "he",
+    "pack": "he.tzf"
+  },
+  {
+    "name": "Hindi",
+    "code": "hi",
+    "pack": "hi-mr-ur.tzf"
+  },
+  {
+    "name": "Marathi",
+    "code": "mr",
+    "pack": "hi-mr-ur.tzf"
+  },
+  {
+    "name": "Urdu",
+    "code": "ur",
+    "pack": "hi-mr-ur.tzf"
+  },
+  {
+    "name": "Hungarian",
+    "code": "hu",
+    "pack": "hu-fi-et.tzf"
+  },
+  {
+    "name": "Finnish",
+    "code": "fi",
+    "pack": "hu-fi-et.tzf"
+  },
+  {
+    "name": "Estonian",
+    "code": "et",
+    "pack": "hu-fi-et.tzf"
+  },
+  {
+    "name": "Indonesian",
+    "code": "id",
+    "pack": "id-ms.tzf"
+  },
+  {
+    "name": "Malay",
+    "code": "ms",
+    "pack": "id-ms.tzf"
+  },
+  {
+    "name": "Japanese",
+    "code": "ja",
+    "pack": "ja.tzf"
+  },
+  {
+    "name": "Japanese (Hiragana)",
+    "code": "ja-Hira",
+    "pack": "ja.tzf"
+  },
+  {
+    "name": "Japanese (Katakana)",
+    "code": "ja-Kana",
+    "pack": "ja.tzf"
+  },
+  {
+    "name": "Georgian",
+    "code": "ka",
+    "pack": "ka-hy.tzf"
+  },
+  {
+    "name": "Armenian",
+    "code": "hy",
+    "pack": "ka-hy.tzf"
+  },
+  {
+    "name": "Kazakh",
+    "code": "kk",
+    "pack": "kk-ky.tzf"
+  },
+  {
+    "name": "Kyrgyz",
+    "code": "ky",
+    "pack": "kk-ky.tzf"
+  },
+  {
+    "name": "Korean",
+    "code": "ko",
+    "pack": "ko.tzf"
+  },
+  {
+    "name": "Kurdish (Kurmanji)",
+    "code": "ku-Kurmanji",
+    "pack": "ku.tzf"
+  },
+  {
+    "name": "Kurdish (Sorani)",
+    "code": "ku-Sorani",
+    "pack": "ku.tzf"
+  },
+  {
+    "name": "Lithuanian",
+    "code": "lt",
+    "pack": "lt-lv.tzf"
+  },
+  {
+    "name": "Latvian",
+    "code": "lv",
+    "pack": "lt-lv.tzf"
+  },
+  {
+    "name": "Mongolian",
+    "code": "mn",
+    "pack": "mn.tzf"
+  },
+  {
+    "name": "Burmese",
+    "code": "my",
+    "pack": "my.tzf"
+  },
+  {
+    "name": "Dutch",
+    "code": "nl",
+    "pack": "nl-sv-no-da-is-af.tzf"
+  },
+  {
+    "name": "Swedish",
+    "code": "sv",
+    "pack": "nl-sv-no-da-is-af.tzf"
+  },
+  {
+    "name": "Norwegian (Bokmal)",
+    "code": "no",
+    "pack": "nl-sv-no-da-is-af.tzf"
+  },
+  {
+    "name": "Norwegian (Nynorsk)",
+    "code": "no-Nynorsk",
+    "pack": "nl-sv-no-da-is-af.tzf"
+  },
+  {
+    "name": "Danish",
+    "code": "da",
+    "pack": "nl-sv-no-da-is-af.tzf"
+  },
+  {
+    "name": "Icelandic",
+    "code": "is",
+    "pack": "nl-sv-no-da-is-af.tzf"
+  },
+  {
+    "name": "Afrikaans",
+    "code": "af",
+    "pack": "nl-sv-no-da-is-af.tzf"
+  },
+  {
+    "name": "Polish",
+    "code": "pl",
+    "pack": "pl-cs-sk.tzf"
+  },
+  {
+    "name": "Czech",
+    "code": "cs",
+    "pack": "pl-cs-sk.tzf"
+  },
+  {
+    "name": "Slovak",
+    "code": "sk",
+    "pack": "pl-cs-sk.tzf"
+  },
+  {
+    "name": "Romanian",
+    "code": "ro",
+    "pack": "ro-sq.tzf"
+  },
+  {
+    "name": "Albanian",
+    "code": "sq",
+    "pack": "ro-sq.tzf"
+  },
+  {
+    "name": "Tamil",
+    "code": "ta",
+    "pack": "ta-te-kn-ml.tzf"
+  },
+  {
+    "name": "Telugu",
+    "code": "te",
+    "pack": "ta-te-kn-ml.tzf"
+  },
+  {
+    "name": "Kannada",
+    "code": "kn",
+    "pack": "ta-te-kn-ml.tzf"
+  },
+  {
+    "name": "Malayalam",
+    "code": "ml",
+    "pack": "ta-te-kn-ml.tzf"
+  },
+  {
+    "name": "Tajik",
+    "code": "tg",
+    "pack": "tg.tzf"
+  },
+  {
+    "name": "Thai",
+    "code": "th",
+    "pack": "th-lo.tzf"
+  },
+  {
+    "name": "Lao",
+    "code": "lo",
+    "pack": "th-lo.tzf"
+  },
+  {
+    "name": "Turkmen",
+    "code": "tk",
+    "pack": "tk.tzf"
+  },
+  {
+    "name": "Turkish",
+    "code": "tr",
+    "pack": "tr-az.tzf"
+  },
+  {
+    "name": "Azerbaijani",
+    "code": "az",
+    "pack": "tr-az.tzf"
+  },
+  {
+    "name": "Tatar",
+    "code": "tt",
+    "pack": "tt-ba.tzf"
+  },
+  {
+    "name": "Bashkir",
+    "code": "ba",
+    "pack": "tt-ba.tzf"
+  },
+  {
+    "name": "Uzbek (Latin)",
+    "code": "uz-Latn",
+    "pack": "uz.tzf"
+  },
+  {
+    "name": "Uzbek (Cyrillic)",
+    "code": "uz-Cyrl",
+    "pack": "uz.tzf"
+  },
+  {
+    "name": "Uzbek (Mixed)",
+    "code": "uz-Latin-Russian",
+    "pack": "uz.tzf"
+  },
+  {
+    "name": "Vietnamese",
+    "code": "vi",
+    "pack": "vi.tzf"
+  },
+  {
+    "name": "Cantonese",
+    "code": "yue",
+    "pack": "yue.tzf"
+  },
+  {
+    "name": "Chinese (Simplified)",
+    "code": "zh",
+    "pack": "zh.tzf"
+  },
+  {
+    "name": "Chinese (Traditional)",
+    "code": "zh-Hant",
+    "pack": "zh.tzf"
+  },
+  {
+    "name": "Persian + English (Mixed)",
+    "code": "fa",
+    "pack": "en-fa.tzf"
+  }
+]
