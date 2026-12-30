@@ -1,0 +1,40 @@
+name: TinyASR Windows x64 for Python 2.1
+on:
+  push:
+    branches: [python-v2.1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile native DLL
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-pc-windows-msvc --toolchain stable
+          $manifest = 'tinyasr_assets/native/Cargo.toml'
+          $source = Get-Content $manifest -Raw
+          $source.Replace('crate-type = ["rlib", "staticlib"]', 'crate-type = ["cdylib"]') | Set-Content -Encoding utf8 $manifest
+          cargo +stable build --manifest-path $manifest --target x86_64-pc-windows-msvc --offline --release --features c-api
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force tinyasr_assets/bin | Out-Null
+          Copy-Item tinyasr_assets/native/target/x86_64-pc-windows-msvc/release/tinyasr.dll tinyasr_assets/bin/
+      - name: Download and verify original model archives
+        run: python fetch_models.py
+      - name: Check Python tests and native ABI/model loading
+        run: |
+          python -m unittest discover -s tests -p test_tinyasr.py
+          python -c "import tempfile,tinyasr_engine as t; from pathlib import Path; p=tempfile.TemporaryDirectory(); [t.install(p.name, lang) for lang in t.DEFAULT_LANGUAGES]; assert all(t.ready(p.name, lang) for lang in t.DEFAULT_LANGUAGES); p.cleanup()"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GeminiVoice-2.1-TinyASR-Windows-x64
+          path: |
+            tinyasr_assets/bin/tinyasr.dll
+            tinyasr_assets/models/*.gz
+          if-no-files-found: error

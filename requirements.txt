@@ -1,0 +1,10 @@
+requests>=2.32,<3
+sounddevice>=0.5,<1
+keyboard==0.13.5; sys_platform == "win32"
+pyperclip>=1.9,<2
+pystray>=0.19,<1; sys_platform == "win32"
+Pillow>=10,<13
+keyring>=25,<27
+pyinstaller>=6,<7
+pyobjc-framework-Quartz>=10; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10; sys_platform == "darwin"

@@ -1,8 +1,8 @@
-/target
-/dist
-*.log
-
-/assets/models/*.gz
-/assets/models/*.part
-.env
-.env.*
+__pycache__/
+.venv/
+build/
+dist/
+*.spec
+tinyasr_assets/native/target/
+tinyasr_assets/bin/
+tinyasr_assets/models/*.gz
