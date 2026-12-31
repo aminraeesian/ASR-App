@@ -55,8 +55,11 @@ def start(selection,callback):
         for rate in dict.fromkeys((16000,int(device['default_samplerate']))):
             stream = None
             try:
+                # Reduce large legacy input buffers; keep the driver's normal
+                # setting on low-latency devices and on the retry path.
+                latency = 'low' if not attempt and device.get('default_high_input_latency',0) > .04 else None
                 stream = sd.RawInputStream(device=device['index'],samplerate=rate,
-                                           channels=1,dtype='int16',callback=callback)
+                                           latency=latency,channels=1,dtype='int16',callback=callback)
                 stream.start()
                 return stream, rate
             except sd.PortAudioError as exc:

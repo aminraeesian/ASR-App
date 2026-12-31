@@ -205,6 +205,9 @@ class LiveText:
                     if old["text"] != new["text"]:
                         break
                     stable += 1
+                # A word with two successors need not wait for another
+                # 320 ms native pass. Keep the uncertain tail out of the field.
+                stable = max(stable, len(words)-2)
                 self.previous = words
                 self.append(words[:stable])
             elif event["type"] == "commit":
@@ -235,7 +238,7 @@ class LiveText:
 
 def audio_blocks(source,rate):
     pending = bytearray()
-    size = 2*(rate//5)
+    size = 2*(rate//25)  # 40 ms, one native frame
     for raw in iter(source.get,None):
         pending.extend(raw)
         while len(pending)>=size:
@@ -246,37 +249,66 @@ def audio_blocks(source,rate):
     yield array("f",[0])*4000
 
 
+def auto_start(native, blocks):
+    """Prepare a likely model during capture. Confirm the language before typing."""
+    from itertools import chain
+    lib = native.lib
+    lid = native.load_lid()
+    initial = array("f")
+    output = C.create_string_buffer(32)
+    confidence = C.c_float()
+    candidate = None
+    prepared = None
+    threshold = 7680  # 480 ms
+
+    def detect():
+        ptr = (C.c_float*len(initial)).from_buffer(initial)
+        result = lib.tinylid_detect(lid,ptr,len(initial),b"fa,en",output,len(output),
+                                   C.byref(confidence))
+        return output.value.decode("ascii") if result == 1 else None
+
+    try:
+        for block in blocks:
+            initial.extend(block)
+            if len(initial)<threshold:
+                continue
+            code = detect()
+            if code and (len(initial)>=25600 or
+                         (code==candidate and confidence.value>=0.60)):
+                break
+            if code and prepared is None:
+                # The audio callback keeps filling the queue during this load.
+                prepared = native.load(code,PACKS[code])
+                candidate = code
+            threshold += 2560 if len(initial)<25600 else 7680
+        else:
+            code = detect()
+            if not code:
+                raise RuntimeError("No speech detected.")
+        if prepared and candidate!=code:
+            lib.tinyasr_free(prepared)
+            prepared = None
+        if not prepared:
+            prepared = native.load(code,PACKS[code])
+        return code,prepared,chain([initial],blocks)
+    except BaseException:
+        if prepared:
+            lib.tinyasr_free(prepared)
+        raise
+    finally:
+        lib.tinylid_free(lid)
+
+
 def live(root,source,rate,language,emit):
     with LOCK:
         native = Native(folder(root))
         lib = native.lib
         blocks = audio_blocks(source,rate)
         if language=="Auto":
-            # Identify once, then replay the buffered beginning into the same session.
-            from itertools import chain
-            initial = array("f")
-            lid = native.load_lid()
-            try:
-                output = C.create_string_buffer(32)
-                threshold = 24000
-                def detect():
-                    ptr = (C.c_float*len(initial)).from_buffer(initial)
-                    return lib.tinylid_detect(lid,ptr,len(initial),b"fa,en",output,len(output),None)==1
-                for block in blocks:
-                    initial.extend(block)
-                    if len(initial)>=threshold:
-                        if detect(): break
-                        threshold += 16000
-                else:
-                    if not detect(): raise RuntimeError("No speech detected.")
-                code = output.value.decode("ascii")
-                pack = PACKS[code]
-                blocks = chain([initial],blocks)
-            finally:
-                lib.tinylid_free(lid)
+            code,model,blocks = auto_start(native,blocks)
         else:
             code,pack = LANGUAGES[language]
-        model = native.load(code,pack)
+            model = native.load(code,pack)
         session = None
         text = LiveText(emit)
         try:

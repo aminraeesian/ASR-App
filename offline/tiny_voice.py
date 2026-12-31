@@ -68,7 +68,7 @@ class App:
         self.build_panel()
         self.init_overlay()
         self.root.protocol('WM_DELETE_WINDOW',self.hide)
-        self.root.after(80,self.poll)
+        self.root.after(15,self.poll)
         img=Image.new('RGB',(64,64),'#087c71'); d=ImageDraw.Draw(img); d.rounded_rectangle((23,9,41,39),radius=9,fill='white'); d.arc((16,17,48,48),0,180,fill='white',width=4); d.line((32,48,32,56),fill='white',width=4)
         if MAC: self.tray=MacTray(self.events)
         else:
@@ -534,7 +534,7 @@ class App:
             self.process_events()
         finally:
             if not getattr(self,'closing',False):
-                self.root.after(80,self.poll)
+                self.root.after(15,self.poll)
 
     def process_events(self):
         try:

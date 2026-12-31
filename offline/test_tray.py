@@ -29,4 +29,4 @@ class TrayTests(unittest.TestCase):
         ui.process_events=Mock(side_effect=RuntimeError('Audio failure'))
         with self.assertRaises(RuntimeError):
             ui.poll()
-        ui.root.after.assert_called_once_with(80,ui.poll)
+        ui.root.after.assert_called_once_with(15,ui.poll)

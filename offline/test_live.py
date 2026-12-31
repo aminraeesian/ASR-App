@@ -9,6 +9,21 @@ def words(text):
 
 
 class Streaming(unittest.TestCase):
+    def test_first_update_does_not_wait_for_second_pass(self):
+        chunks=[]
+        live=engine.LiveText(chunks.append)
+        live.update([dict(type='partial',open=[],tail=words('سلام به همه'))])
+        self.assertEqual(chunks,['سلام'])
+        live.update([dict(type='commit',words=words('سلام به همه.'))])
+        self.assertEqual(''.join(chunks),'سلام به همه.')
+
+    def test_block_ready_after_40_ms(self):
+        source=Mock()
+        source.get.side_effect=[bytes(1280), None]
+        blocks=engine.audio_blocks(source,16000)
+        self.assertEqual(len(next(blocks)),640)
+        source.get.assert_called_once()
+
     def test_partial_then_commit(self):
         chunks=[]
         live=engine.LiveText(chunks.append)
