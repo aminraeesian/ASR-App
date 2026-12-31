@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 
 APP='Tiny Voice'; ROOT=(Path.home()/'Library'/'Application Support' if MAC else Path(os.environ['APPDATA']))/'TinyVoice'; ROOT.mkdir(parents=True,exist_ok=True)
 CFG=ROOT/'settings.json'
-DEFAULT=dict(microphone='',hotkey='ctrl+space', language='Persian', autostart=False, overlay=True)
+DEFAULT=dict(microphone='',hotkey='ctrl+space', language='Persian', autostart=False, overlay=True, copy_transcript=False)
 try: settings={**DEFAULT,**json.loads(CFG.read_text(encoding='utf-8'))}
 except Exception: settings=DEFAULT.copy()
 def foreground():
@@ -67,6 +67,7 @@ class App:
         self.local_recorder=LocalRecorder(self.events) if MAC else None
         self.inputs=None if MAC else input_manager.Manager(self.events)
         self.mic_names=[]
+        self.last_transcript=None
         self.build_panel()
         if self.inputs: self.inputs.launch()
         self.init_overlay()
@@ -75,7 +76,11 @@ class App:
         img=Image.new('RGB',(64,64),'#087c71'); d=ImageDraw.Draw(img); d.rounded_rectangle((23,9,41,39),radius=9,fill='white'); d.arc((16,17,48,48),0,180,fill='white',width=4); d.line((32,48,32,56),fill='white',width=4)
         if MAC: self.tray=MacTray(self.events)
         else:
-            self.tray=pystray.Icon(APP,img,APP,pystray.Menu(pystray.MenuItem('Settings',lambda *_:self.events.put(('show',None)),default=True),pystray.MenuItem('Quit',lambda *_:self.events.put(('quit',None)))))
+            self.tray=pystray.Icon(APP,img,APP,pystray.Menu(
+                pystray.MenuItem('Settings',lambda *_:self.events.put(('show',None)),default=True),
+                pystray.MenuItem('Copy last transcript',lambda *_:self.events.put(('copy_last',None)),
+                                 enabled=lambda item:bool(self.last_transcript)),
+                pystray.MenuItem('Quit',lambda *_:self.events.put(('quit',None)))))
             threading.Thread(target=self.tray.run,daemon=True).start()
         self.language_status()
         self.bind()
@@ -102,6 +107,7 @@ class App:
         self.status=tk.StringVar(value='Hold '+settings['hotkey']+' to dictate.')
         self.lang_status=tk.StringVar()
         self.auto=tk.BooleanVar(value=settings['autostart'])
+        self.copy_enabled=tk.BooleanVar(value=settings['copy_transcript'])
         self.overlay_enabled=tk.BooleanVar(value=settings['overlay'])
         style=ttk.Style(self.root)
         style.theme_use('clam')
@@ -158,6 +164,12 @@ class App:
         options=row(14)
         ttk.Checkbutton(options,text='Start at login',variable=self.auto).pack(side='left')
         ttk.Checkbutton(options,text='Recording overlay',variable=self.overlay_enabled).pack(side='right')
+        if not MAC:
+            clipboard=row(7)
+            ttk.Checkbutton(clipboard,text='Copy transcript to clipboard',variable=self.copy_enabled).pack(side='left')
+            self.copy_button=button(clipboard,'Copy last',self.copy_last)
+            self.copy_button.configure(state='disabled')
+            self.copy_button.pack(side='right')
         tk.Frame(panel,bg='#e1eaea',height=1).pack(fill='x',pady=(14,0))
         actions=row(13)
         button(actions,'Test microphone',self.test).pack(side='left')
@@ -428,7 +440,7 @@ class App:
             hot=self.vars['hotkey'].get().strip().lower(); mac_keys(hot) if MAC else keyboard.parse_hotkey(hot)
             if ',' in hot: raise ValueError('Use a single key combination, e.g. ctrl+space')
             if self.vars['language'].get() not in self.languages(): raise ValueError('Select a valid language from the dropdown.')
-            settings.update(microphone=self.microphone,hotkey=hot,language=self.vars['language'].get(),autostart=self.auto.get(),overlay=self.overlay_enabled.get())
+            settings.update(microphone=self.microphone,hotkey=hot,language=self.vars['language'].get(),autostart=self.auto.get(),overlay=self.overlay_enabled.get(),copy_transcript=self.copy_enabled.get())
             CFG.write_text(json.dumps(settings,indent=2),encoding='utf-8')
             if MAC:
                 mac_autostart(self.auto.get())
@@ -490,6 +502,7 @@ class App:
         self.record_language=settings['language']
         self.target=target
         self.live_blocked=False
+        self.live_parts=[]
         if MAC: self.frames=[]
         else: self.audio_queue=queue.SimpleQueue()
         try:
@@ -514,7 +527,45 @@ class App:
             self.busy=False
             self.hide_overlay()
 
+    def copy_last(self):
+        if not self.last_transcript:
+            return False
+        try:
+            pyperclip.copy(self.last_transcript)
+        except Exception:
+            self.status.set('Clipboard unavailable. Try Copy last again.')
+            return False
+        self.status.set('Last transcript copied.')
+        return True
+
+    def remember(self,text):
+        # Keep only the latest result in process memory, never in settings.
+        first=self.last_transcript is None
+        self.last_transcript=text
+        self.copy_button.configure(state='normal')
+        if first:
+            self.tray.update_menu()
+
+    def finish_live(self,text):
+        if not text:
+            return
+        self.remember(text)
+        if settings['copy_transcript']:
+            if not self.copy_last():
+                self.tray.notify('Clipboard unavailable. Use Copy last to retry.',APP)
+                return
+            message='Full transcript copied.'
+        else:
+            message='Use Copy last to recover the full text.'
+        if self.live_blocked:
+            message='Typing interrupted. '+message
+            self.tray.notify(message,APP)
+        elif not settings['copy_transcript']:
+            message='Dictation complete. Clipboard unchanged.'
+        self.status.set(message)
+
     def type_live(self,text):
+        self.live_parts.append(text)
         if self.live_blocked: return
         self.typing=True
         try:
@@ -524,7 +575,7 @@ class App:
         finally:
             self.typing=False
         if self.live_blocked:
-            self.status.set('Typing paused. Full text will be copied on release.')
+            self.status.set('Typing paused. Use Copy last after release.')
 
 
     def stop(self):
@@ -561,7 +612,12 @@ class App:
         try:
             while True:
                 kind,val=self.events.get_nowait()
-                if kind=='inputs': self.update_mics(*val)
+                if kind=='copy_last':
+                    if self.copy_last():
+                        self.tray.notify('Last transcript copied.',APP)
+                    else:
+                        self.tray.notify('Could not copy. Try again in Settings.',APP)
+                elif kind=='inputs': self.update_mics(*val)
                 elif kind=='mic_error': self.status.set(val)
                 elif kind=='live_text':
                     self.type_live(val)
@@ -569,13 +625,16 @@ class App:
                     if self.recording: self.stop()
                     self.busy=False
                     self.hide_overlay()
+                    partial=''.join(self.live_parts)
+                    self.live_parts.clear()
                     if kind=='live_error':
+                        if partial:
+                            self.remember(partial)
+                            val='Recognition interrupted. Use Copy last for the partial text.'
                         self.status.set(val)
                         self.tray.notify(val[:240],APP)
                     else:
-                        pyperclip.copy(val)
-                        self.status.set('Full transcript copied.' if not self.live_blocked else 'Typing interrupted. Full text copied.')
-                        if self.live_blocked: self.tray.notify('Typing interrupted. Full text copied.',APP)
+                        self.finish_live(val)
                 elif kind=='win_diag':self.windows_diag(*val)
                 elif kind=='key_diag':self.handle_diag(val)
                 elif kind=='local_key_diag':self.handle_diag(val,local=True)

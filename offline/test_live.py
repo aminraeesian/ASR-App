@@ -48,6 +48,7 @@ class Streaming(unittest.TestCase):
         import tiny_voice as app
         ui=app.App.__new__(app.App)
         ui.live_blocked=False
+        ui.live_parts=[]
         ui.target=(1,2)
         ui.status=Mock()
         with patch.object(app.live_windows,'target',return_value=(1,3)) as target, patch.object(app.live_windows,'SendInput') as send:
