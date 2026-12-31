@@ -35,11 +35,30 @@ else:
 
 from branding import VERSION, PALETTE, icon
 
-APP='Tiny Voice'; ROOT=(Path.home()/'Library'/'Application Support' if MAC else Path(os.environ['APPDATA']))/'TinyVoice'; ROOT.mkdir(parents=True,exist_ok=True)
+PORTABLE = bool(getattr(sys, 'tinyvoice_portable', False))
+APP = 'Tiny Voice Portable' if PORTABLE else 'Tiny Voice'
+if PORTABLE:
+    ROOT = Path(sys.executable).parent / 'TinyVoiceData'
+else:
+    ROOT = (Path.home()/'Library'/'Application Support' if MAC else Path(os.environ['APPDATA']))/'TinyVoice'
+try:
+    ROOT.mkdir(parents=True,exist_ok=True)
+    if PORTABLE:
+        from tempfile import TemporaryFile
+        with TemporaryFile(dir=ROOT):
+            pass
+except OSError:
+    if not MAC:
+        ctypes.windll.user32.MessageBoxW(None,'Move Tiny Voice to a writable folder and try again.',APP,16)
+    raise SystemExit(1)
 CFG=ROOT/'settings.json'
 DEFAULT=dict(microphone='',hotkey='ctrl+space', language='Persian', autostart=False, overlay=True, notifications=True, copy_transcript=False)
 try: settings={**DEFAULT,**json.loads(CFG.read_text(encoding='utf-8'))}
 except Exception: settings=DEFAULT.copy()
+if PORTABLE:
+    settings['autostart']=False
+    if not CFG.exists():
+        CFG.write_text(json.dumps(settings,indent=2),encoding='utf-8')
 def foreground():
     if MAC:
         app=NSWorkspace.sharedWorkspace().frontmostApplication()
@@ -188,7 +207,10 @@ class App:
         tk.Label(keys,textvariable=self.vars['hotkey'],font=('Segoe UI',10,'bold'),
                  fg=accent,bg=white,anchor='w',wraplength=118).pack(side='left',fill='x',expand=True)
         options=row(14)
-        ttk.Checkbutton(options,text='Start at login',variable=self.auto).pack(side='left')
+        if PORTABLE:
+            tk.Label(options,text='Portable mode',font=font,bg=white,fg=accent).pack(side='left')
+        else:
+            ttk.Checkbutton(options,text='Start at login',variable=self.auto).pack(side='left')
         ttk.Checkbutton(options,text='Recording overlay',variable=self.overlay_enabled).pack(side='right')
         ttk.Checkbutton(row(7),text='Notifications',variable=self.notifications_enabled).pack(side='left')
         if not MAC:
@@ -484,7 +506,7 @@ class App:
             if MAC:
                 mac_autostart(self.auto.get())
                 if not self.bind(): return False
-            else:
+            elif not PORTABLE:
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Run') as reg:
                     if self.auto.get():
                         cmd=f'"{sys.executable}" --minimized' if getattr(sys,'frozen',False) else f'"{Path(sys.executable).with_name("pythonw.exe")}" "{Path(__file__).resolve()}" --minimized'

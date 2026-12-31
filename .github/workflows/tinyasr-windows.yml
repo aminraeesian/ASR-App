@@ -1,7 +1,8 @@
 name: TinyASR native DLL - Windows x64
 on:
   push:
-    branches: [python-v2.1]
+    branches: [main, tinyvoice-offline-v2.1]
+    paths: ['tinyasr_assets/native/**', '.github/workflows/tinyasr-windows.yml']
   workflow_dispatch:
 permissions:
   contents: read

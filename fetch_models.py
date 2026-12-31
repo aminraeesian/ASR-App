@@ -2,7 +2,7 @@
 from pathlib import Path
 from urllib.request import urlopen
 import hashlib, shutil
-from tinyasr_engine import SOURCE_URL
+SOURCE_URL="https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/"
 root=Path(__file__).resolve().parent
 for line in (root/"model-sha256.txt").read_text().splitlines():
     expected, name=line.split(maxsplit=1)
