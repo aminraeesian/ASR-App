@@ -9,6 +9,7 @@ import shutil
 import sys
 import threading
 import wave
+from contextlib import contextmanager
 from pathlib import Path
 from array import array
 from tinyasr_catalog import LANGUAGES, DEFAULT_LANGUAGES
@@ -20,6 +21,7 @@ VAD = "silero_vad.onnx"
 LID = "tinylid.bin"
 LIB = "tinyasr.dll" if sys.platform == "win32" else "libtinyasr.dylib" if sys.platform == "darwin" else "libtinyasr.so"
 LOCK = threading.RLock()
+MODEL_IDLE_SECONDS = 10 * 60
 ASSETS=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))/"tinyasr_assets"
 
 def required(language):
@@ -144,7 +146,7 @@ class Native:
         if self.lib.tinylid_set_vad(lid,vad,len(vad))!=0:
             self.lib.tinylid_free(lid); raise RuntimeError("Invalid TinyASR VAD.")
         return lid
-    def recognize(self,audio,language):
+    def recognize(self,audio,language,cache=None):
         samples=pcm16k(audio)
         if not samples: return ""
         data=(C.c_float*len(samples)).from_buffer(samples)
@@ -157,7 +159,7 @@ class Native:
             finally: self.lib.tinylid_free(lid)
         else: code,pack=LANGUAGES[language]
         if language=="Auto": pack=PACKS[code]
-        model=self.load(code,pack)
+        model=cache.model(self,code,pack) if cache else self.load(code,pack)
         handle=None
         try:
             err=C.create_string_buffer(1024)
@@ -177,13 +179,60 @@ class Native:
             return words_text(words)
         finally:
             if handle: self.lib.tinyasr_file_free(handle)
-            self.lib.tinyasr_free(model)
+            if not cache: self.lib.tinyasr_free(model)
+
+
+class _ModelCache:
+    """Own one native model. Sessions and input audio remain per recording."""
+    def __init__(self):
+        self.owner = self.handle = self.key = self.timer = None
+
+    def _clear(self):
+        if self.handle:
+            self.owner.lib.tinyasr_free(self.handle)
+        self.owner = self.handle = self.key = None
+
+    def model(self, native, code, pack):
+        # Called under use()'s lock, before creating a session.
+        key = (native.p, code, pack)
+        if self.key != key:
+            self._clear()
+            self.handle = native.load(code, pack)
+            self.owner, self.key = native, key
+        return self.handle
+
+    def _expire(self):
+        with LOCK:
+            # A cancelled timer may already have been waiting for the lock.
+            if self.timer is threading.current_thread():
+                self.timer = None
+                self._clear()
+
+    @contextmanager
+    def use(self, root):
+        with LOCK:
+            if self.timer is not None:
+                self.timer.cancel()
+                self.timer = None
+            try:
+                path = folder(root)
+                if self.owner and self.owner.p != path:
+                    self._clear()
+                yield self.owner or Native(path)
+            finally:
+                if self.handle:
+                    self.timer = threading.Timer(MODEL_IDLE_SECONDS, self._expire)
+                    self.timer.daemon = True
+                    self.timer.start()
+
+
+_cache = _ModelCache()
 
 def transcribe(root, audio, language):
     if not ready(root,language):
         raise RuntimeError("Offline engine/model not installed. Open settings and click Install Offline.")
-    with LOCK:
-        result=Native(folder(root)).recognize(audio,language)
+    with _cache.use(root) as native:
+        result=native.recognize(audio,language,_cache)
     if not result: raise RuntimeError("No speech recognized by TinyASR.")
     return result
 
@@ -278,37 +327,28 @@ def auto_start(native, blocks):
                 break
             if code and prepared is None:
                 # The audio callback keeps filling the queue during this load.
-                prepared = native.load(code,PACKS[code])
+                prepared = _cache.model(native,code,PACKS[code])
                 candidate = code
             threshold += 2560 if len(initial)<25600 else 7680
         else:
             code = detect()
             if not code:
                 raise RuntimeError("No speech detected.")
-        if prepared and candidate!=code:
-            lib.tinyasr_free(prepared)
-            prepared = None
-        if not prepared:
-            prepared = native.load(code,PACKS[code])
+        prepared = _cache.model(native,code,PACKS[code])
         return code,prepared,chain([initial],blocks)
-    except BaseException:
-        if prepared:
-            lib.tinyasr_free(prepared)
-        raise
     finally:
         lib.tinylid_free(lid)
 
 
 def live(root,source,rate,language,emit):
-    with LOCK:
-        native = Native(folder(root))
+    with _cache.use(root) as native:
         lib = native.lib
         blocks = audio_blocks(source,rate)
         if language=="Auto":
             code,model,blocks = auto_start(native,blocks)
         else:
             code,pack = LANGUAGES[language]
-            model = native.load(code,pack)
+            model = _cache.model(native,code,pack)
         session = None
         text = LiveText(emit)
         try:
@@ -324,4 +364,3 @@ def live(root,source,rate,language,emit):
             return result
         finally:
             if session: lib.tinyasr_session_free(session)
-            lib.tinyasr_free(model)
