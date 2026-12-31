@@ -72,7 +72,10 @@ def pcm16k(wav_bytes):
     with wave.open(io.BytesIO(wav_bytes), "rb") as w:
         if w.getnchannels()!=1 or w.getsampwidth()!=2: raise ValueError("Expected mono 16-bit PCM WAV.")
         rate = w.getframerate()
-        data = array("h", w.readframes(w.getnframes()))
+        return raw16k(w.readframes(w.getnframes()),rate)
+
+def raw16k(raw,rate):
+    data = array("h",raw)
     if sys.byteorder != "little": data.byteswap()
     if not data: return array("f")
     if rate == 16000: return array("f",(x/32768 for x in data))
@@ -114,6 +117,10 @@ class Native:
         sig("tinyasr_load_file",P,B,B,P,S)
         sig("tinyasr_free",None,P)
         sig("tinyasr_set_threads",None,P,U)
+        sig("tinyasr_session_new",P,P,B,P,U,C.c_int,P,S)
+        sig("tinyasr_session_push",B,P,F,S)
+        sig("tinyasr_session_finish",B,P)
+        sig("tinyasr_session_free",None,P)
         sig("tinyasr_file_new",P,P,B,U,P,S)
         sig("tinyasr_file_push",None,P,F,S)
         sig("tinyasr_file_next",B,P)
@@ -179,3 +186,110 @@ def transcribe(root, audio, language):
         result=Native(folder(root)).recognize(audio,language)
     if not result: raise RuntimeError("No speech recognized by TinyASR.")
     return result
+
+class LiveText:
+    """Only append stable words. Never backspace over text in another application."""
+    def __init__(self, emit):
+        self.emit = emit
+        self.committed = []
+        self.previous = []
+        self.sent = []
+        self.output = ""
+
+    def update(self, events):
+        for event in events:
+            if event["type"] == "partial":
+                words = event["open"] + event["tail"]
+                stable = 0
+                for old, new in zip(self.previous, words[:-1]):
+                    if old["text"] != new["text"]:
+                        break
+                    stable += 1
+                self.previous = words
+                self.append(words[:stable])
+            elif event["type"] == "commit":
+                words = event["words"]
+                self.append(words)
+                self.committed.extend(words)
+                self.previous = []
+                self.sent = []
+
+    def append(self, words):
+        # Align the last typed word if the full-context pass changed tokenization.
+        index = len(self.sent)
+        if self.sent:
+            last = self.sent[-1]["text"].casefold().rstrip(".,!?،؟")
+            matches = [i+1 for i,w in enumerate(words)
+                       if abs(i+1-index)<=3 and w["text"].casefold().rstrip(".,!?،؟")==last]
+            if matches:
+                index = min(matches,key=lambda n:abs(n-index))
+        if index >= len(words):
+            return
+        prefix = [{"text":self.output}] if self.output else []
+        text = words_text(prefix + words[index:])
+        if len(text)>len(self.output):
+            self.emit(text[len(self.output):])
+            self.output = text
+        self.sent = words[:]
+
+
+def audio_blocks(source,rate):
+    pending = bytearray()
+    size = 2*(rate//5)
+    for raw in iter(source.get,None):
+        pending.extend(raw)
+        while len(pending)>=size:
+            yield raw16k(pending[:size],rate)
+            del pending[:size]
+    if pending:
+        yield raw16k(pending,rate)
+    yield array("f",[0])*4000
+
+
+def live(root,source,rate,language,emit):
+    with LOCK:
+        native = Native(folder(root))
+        lib = native.lib
+        blocks = audio_blocks(source,rate)
+        if language=="Auto":
+            # Identify once, then replay the buffered beginning into the same session.
+            from itertools import chain
+            initial = array("f")
+            lid = native.load_lid()
+            try:
+                output = C.create_string_buffer(32)
+                threshold = 24000
+                def detect():
+                    ptr = (C.c_float*len(initial)).from_buffer(initial)
+                    return lib.tinylid_detect(lid,ptr,len(initial),b"fa,en",output,len(output),None)==1
+                for block in blocks:
+                    initial.extend(block)
+                    if len(initial)>=threshold:
+                        if detect(): break
+                        threshold += 16000
+                else:
+                    if not detect(): raise RuntimeError("No speech detected.")
+                code = output.value.decode("ascii")
+                pack = PACKS[code]
+                blocks = chain([initial],blocks)
+            finally:
+                lib.tinylid_free(lid)
+        else:
+            code,pack = LANGUAGES[language]
+        model = native.load(code,pack)
+        session = None
+        text = LiveText(emit)
+        try:
+            err = C.create_string_buffer(1024)
+            session = lib.tinyasr_session_new(model,code.encode(),None,4,0,err,len(err))
+            if not session: raise RuntimeError(err.value.decode("utf8","replace"))
+            for block in blocks:
+                ptr = (C.c_float*len(block)).from_buffer(block)
+                text.update(json.loads(lib.tinyasr_session_push(session,ptr,len(block))))
+            text.update(json.loads(lib.tinyasr_session_finish(session)))
+            result = words_text(text.committed) or text.output
+            if not result: raise RuntimeError("No speech recognized by TinyASR.")
+            return result
+        finally:
+            if session: lib.tinyasr_session_free(session)
+            lib.tinyasr_free(model)

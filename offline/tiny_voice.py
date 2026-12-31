@@ -1,8 +1,8 @@
 import os, sys, io, wave, json, threading, queue, time, ctypes, math, struct
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox
-import sounddevice as sd, pyperclip
+from tkinter import ttk
+import microphones, pyperclip
 import tinyasr_engine
 from tinyasr_catalog import DEFAULT_LANGUAGES
 MAC=sys.platform=='darwin'
@@ -12,12 +12,12 @@ if MAC:
     from Foundation import NSObject, NSUserNotification, NSUserNotificationCenter
     import plistlib
 else:
-    import keyboard, winreg, pystray
+    import keyboard, winreg, pystray, live_windows, overlay_win
 from PIL import Image, ImageDraw
 
 APP='Tiny Voice'; ROOT=(Path.home()/'Library'/'Application Support' if MAC else Path(os.environ['APPDATA']))/'TinyVoice'; ROOT.mkdir(parents=True,exist_ok=True)
 CFG=ROOT/'settings.json'
-DEFAULT=dict(hotkey='ctrl+space', language='Persian', autostart=False, overlay=True)
+DEFAULT=dict(microphone='',hotkey='ctrl+space', language='Persian', autostart=False, overlay=True)
 try: settings={**DEFAULT,**json.loads(CFG.read_text(encoding='utf-8'))}
 except Exception: settings=DEFAULT.copy()
 def foreground():
@@ -62,7 +62,7 @@ def mac_autostart(enabled):
 class App:
     def __init__(self):
         self.root=tk.Tk(); self.root.title(APP+' 2.1'); self.root.resizable(False,False)
-        self.events=queue.Queue(); self.lock=threading.Lock(); self.recording=False; self.busy=False; self.stream=None; self.frames=[]; self.hook=None; self.target=0; self.pressed=False; self.level=0.0; self.started=0; self.stop_timer=None; self.overlay_mode=None
+        self.events=queue.Queue(); self.lock=threading.Lock(); self.recording=False; self.busy=False; self.stream=None; self.typing=False; self.hook=None; self.target=0; self.pressed=False; self.level=0.0; self.started=0; self.stop_timer=None; self.overlay_mode=None
         self.diag_mode=None; self.diag_timer=None; self.diag_candidate=None; self.diag_matches=0; self.diag_down=False; self.diag_suppress_until=time.monotonic(); self.hook_ok=False
         self.local_recorder=LocalRecorder(self.events) if MAC else None
         self.build_panel()
@@ -83,7 +83,14 @@ class App:
         if '--minimized' in sys.argv: self.root.withdraw()
     def hide(self):
         if self.diag_mode: self.end_diag('Shortcut capture stopped.')
+        self.confirm_test.pack_forget()
         self.root.withdraw()
+
+    def show(self):
+        self.root.deiconify()
+        self.root.state('normal')
+        self.root.lift()
+        self.root.focus_force()
 
     def build_panel(self):
         white,ink,accent,muted='#ffffff','#182d35','#08796b','#526975'
@@ -130,6 +137,15 @@ class App:
                             width=26,state='readonly',font=font)
         choice.pack(side='right',fill='x',expand=True)
         choice.bind('<<ComboboxSelected>>',lambda e:self.language_status())
+        mic=row(10)
+        tk.Label(mic,text='Microphone',font=font,bg=white,fg=ink,width=11,anchor='w').pack(side='left')
+        button(mic,'Refresh',self.refresh_mics).pack(side='right',padx=(5,0))
+        self.mic_button=ttk.Menubutton(mic,width=20)
+        self.mic_button.pack(side='left',fill='x',expand=True)
+        self.mic_menu=tk.Menu(self.mic_button,tearoff=False,font=font)
+        self.mic_button.configure(menu=self.mic_menu)
+        self.microphone=settings['microphone']
+        self.refresh_mics(False)
         keys=row(10)
         tk.Label(keys,text='Shortcut',font=font,bg=white,fg=ink,width=11,anchor='w').pack(side='left')
         button(keys,'Test',lambda:self.begin_diag('test')).pack(side='right')
@@ -146,8 +162,47 @@ class App:
         button(actions,'Hide',self.hide).pack(side='right',padx=6)
         tk.Label(panel,textvariable=self.status,bg=white,fg=muted,font=('Segoe UI',9),
                  wraplength=350,anchor='w',justify='left').pack(fill='x',pady=(9,0))
+        self.confirm_test=tk.Frame(panel,bg=white)
+        tk.Label(self.confirm_test,text='Record 4 seconds locally?',font=('Segoe UI',9),bg=white,fg=ink).pack(side='left')
+        button(self.confirm_test,'Start',self.start_test,True).pack(side='right')
+        button(self.confirm_test,'Cancel',self.confirm_test.pack_forget).pack(side='right',padx=4)
         self.root.minsize(380,1)
         self.root.bind('<Escape>',lambda e:self.end_diag('Shortcut capture stopped.') if self.diag_mode else self.hide())
+
+    def select_mic(self,key):
+        if self.busy or self.recording:
+            self.status.set('Finish recording or testing first.')
+            return
+        self.microphone=key
+        self.show_mic()
+        self.status.set('Microphone changed. Click Save to keep it.')
+
+    def show_mic(self):
+        name=self.microphone.rsplit(' [',1)[0] or 'System default'
+        if name.startswith('Headset ('):
+            name=name[9:].removesuffix(')')
+        self.mic_button.configure(text=name if len(name)<=22 else name[:20]+'…')
+
+    def refresh_mics(self,rescan=True):
+        if self.busy or self.recording:
+            self.status.set('Finish recording or testing before refreshing.')
+            return
+        self.mic_menu.delete(0,'end')
+        self.mic_menu.add_command(label='System default',command=lambda:self.select_mic(''))
+        self.show_mic()
+        try:
+            if rescan: microphones.devices(refresh=True)
+            names=microphones.available()
+            for name in names:
+                self.mic_menu.add_command(label=name,command=lambda key=name:self.select_mic(key))
+            if not names:
+                self.status.set('No microphone found. Connect one and click Refresh.')
+            elif self.microphone and self.microphone not in names:
+                self.status.set('Microphone disconnected. Choose another or reconnect.')
+            elif rescan:
+                self.status.set('Microphone list updated.')
+        except Exception as error:
+            self.status.set(str(error))
 
     def languages(self):
         return DEFAULT_LANGUAGES
@@ -160,51 +215,64 @@ class App:
         if MAC:
             try: self.overlay.tk.call('::tk::unsupported::MacWindowStyle','style',self.overlay._w,'help','noActivates')
             except tk.TclError: pass
-        self.overlay.configure(bg='#171b25' if MAC else '#ff00ff')
-        if not MAC: self.overlay.attributes('-transparentcolor','#ff00ff')
-        self.canvas=tk.Canvas(self.overlay,width=290,height=64,bg='#171b25' if MAC else '#ff00ff',highlightthickness=0)
+        self.overlay_size=(148,40)
+        bg='#101d2e'
+        self.overlay.attributes('-alpha',0.77)
+        self.overlay.configure(bg=bg)
+        self.canvas=tk.Canvas(self.overlay,width=148,height=40,bg=bg,highlightthickness=0)
         self.canvas.pack()
         self.root.after(45,self.animate_overlay)
+
     def show_overlay(self,mode):
         self.overlay_mode=mode
         if not settings['overlay']: return
+        width,height=self.overlay_size
         if MAC:
-            screen=NSScreen.mainScreen(); frame=screen.visibleFrame(); full=screen.frame()
-            x=int(frame.origin.x+(frame.size.width-290)/2); y=int(full.size.height-frame.origin.y-84)
-            self.overlay.geometry(f'290x64{x:+d}{y:+d}'); self.overlay.deiconify(); return
-        # Position above the taskbar, on the primary display.
-        from ctypes import wintypes
-        rect=wintypes.RECT()
-        if ctypes.windll.user32.SystemParametersInfoW(0x0030,0,ctypes.byref(rect),0):
-            x=rect.left+(rect.right-rect.left-290)//2; y=rect.bottom-84
-        else: x=(self.root.winfo_screenwidth()-290)//2; y=self.root.winfo_screenheight()-120
-        self.overlay.geometry(f'290x64{x:+d}{y:+d}')
+            screen=NSScreen.mainScreen()
+            area=screen.visibleFrame()
+            x=int(area.origin.x+area.size.width-width-14)
+            y=int(screen.frame().size.height-area.origin.y-height-12)
+            self.overlay.geometry(f'{width}x{height}{x:+d}{y:+d}')
+            self.overlay.deiconify()
+            return
+        x,y=overlay_win.position(self.root,width,height)
+        self.overlay.geometry(f'{width}x{height}{x:+d}{y:+d}')
         self.overlay.update_idletasks()
-        u=ctypes.windll.user32
+        u=overlay_win.user
         hwnd=u.GetParent(self.overlay.winfo_id()) or self.overlay.winfo_id()
-        # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT
-        u.SetWindowLongW(hwnd,-20,u.GetWindowLongW(hwnd,-20)|0x08000000|0x80|0x20)
-        # Show without activation; Tk's deiconify can otherwise steal input focus.
+        u.SetWindowLongW(hwnd,-20,u.GetWindowLongW(hwnd,-20)|overlay_win.NO_FOCUS)
+
         self.overlay.deiconify()
-        u.ShowWindow(hwnd,4)
-        u.SetWindowPos(hwnd,-1,0,0,0,0,0x0001|0x0002|0x0010)
+        u.SetWindowPos(hwnd,-1,x,y,width,height,0x0050)
+        overlay_win.rounded(hwnd,width,height)
+
     def hide_overlay(self):
-        self.overlay_mode=None; self.overlay.withdraw()
+        self.overlay_mode=None
+        self.overlay.withdraw()
+
     def animate_overlay(self):
         if self.overlay_mode and settings['overlay']:
-            c=self.canvas; c.delete('all'); t=time.monotonic()
-            c.create_oval(1,1,63,63,fill='#171b25',outline=''); c.create_rectangle(32,1,258,63,fill='#171b25',outline=''); c.create_oval(227,1,289,63,fill='#171b25',outline='')
+            c=self.canvas
+            c.delete('all')
+            t=time.monotonic()
             recording=self.overlay_mode=='recording'
-            c.create_oval(18,27,28,37,fill='#ff5366' if recording else '#86b7ff',outline='')
-            for i in range(13):
-                amp=(3+min(1,self.level*5)*18*(0.35+0.65*abs(math.sin(t*12+i*.83)))) if recording else (3+11*(.5+.5*math.sin(t*8-i*.65)))
-                x=43+i*7; c.create_line(x,32-amp,x,32+amp,fill='#fb7185' if recording else '#86b7ff',width=3,capstyle='round')
-            c.create_text(153,23,text='Recording' if recording else 'Processing',anchor='w',fill='#ffffff',font=('Segoe UI',10,'bold'))
+            color='#72eed2' if recording else '#a3caff'
+            c.create_oval(13,16,21,24,fill='#ff7482' if recording else color,outline='')
+            for i in range(9):
+                pulse=abs(math.sin(t*10+i*.8))
+                amp=1+min(1,self.level*6)*(3+7*pulse) if recording else 2+5*pulse
+                x=33+i*5
+                c.create_line(x,20-amp,x,20+amp,fill=color,width=3,capstyle='round')
+            c.create_line(84,12,84,28,fill='#84919c')
             sec=int(t-self.started)
-            c.create_text(153,43,text=f'{sec//60:02d}:{sec%60:02d}  •  Release to transcribe' if recording else 'TinyASR is working…',anchor='w',fill='#aeb8ca',font=('Segoe UI',8))
+            text=f'{sec//60:02d}:{sec%60:02d}' if recording else 'Finishing'
+            c.create_text(114,20,text=text,fill='white',font=('Segoe UI',-13 if recording else -11,'bold'))
         self.root.after(45,self.animate_overlay)
+
     def audio_callback(self,data,*_):
-        raw=bytes(data); self.frames.append(raw)
+        raw=bytes(data)
+        if MAC: self.frames.append(raw)
+        else: self.audio_queue.put(raw)
         samples=memoryview(raw).cast('h')
         if samples:
             rms=math.sqrt(sum(v*v for v in samples[::4])/len(samples[::4]))/32768
@@ -228,10 +296,13 @@ class App:
                 name=aliases.get(name,name)
                 self.events.put(('win_diag',(event.event_type,event.scan_code,name)))
                 return
+            if self.typing: return
+            if (self.recording or self.busy) and event.event_type=='down' and event.name=='tab':
+                self.live_blocked=True
             active=keyboard.is_pressed(settings['hotkey'])
             if active and event.event_type=='down' and not self.pressed:
-                self.pressed=True; self.events.put(('start',ctypes.windll.user32.GetForegroundWindow()))
-            elif not active and self.pressed:
+                self.pressed=True; self.events.put(('start',live_windows.target()))
+            elif not active and self.pressed and not self.recording:
                 self.pressed=False; self.events.put(('stop',None))
         except Exception: pass
     def begin_diag(self,mode):
@@ -336,7 +407,7 @@ class App:
             hot=self.vars['hotkey'].get().strip().lower(); mac_keys(hot) if MAC else keyboard.parse_hotkey(hot)
             if ',' in hot: raise ValueError('Use a single key combination, e.g. ctrl+space')
             if self.vars['language'].get() not in self.languages(): raise ValueError('Select a valid language from the dropdown.')
-            settings.update(hotkey=hot,language=self.vars['language'].get(),autostart=self.auto.get(),overlay=self.overlay_enabled.get())
+            settings.update(microphone=self.microphone,hotkey=hot,language=self.vars['language'].get(),autostart=self.auto.get(),overlay=self.overlay_enabled.get())
             CFG.write_text(json.dumps(settings,indent=2),encoding='utf-8')
             if MAC:
                 mac_autostart(self.auto.get())
@@ -351,25 +422,36 @@ class App:
                         except FileNotFoundError: pass
             if not MAC: self.pressed=False
             self.status.set('Saved. Hold '+hot+' to dictate.'); return True
-        except Exception as e: messagebox.showerror(APP,str(e)); return False
+        except Exception as e: self.status.set('Save failed: '+str(e)); return False
     def test(self):
+        if not self.recording and not self.busy:
+            self.confirm_test.pack(fill='x',pady=(8,0))
+
+    def start_test(self):
+        self.confirm_test.pack_forget()
         if self.recording or self.busy: return
         if not self.save(): return
         if not tinyasr_engine.ready(ROOT,settings['language']):
             self.status.set('Check local model files and restart.'); return
-        if not messagebox.askokcancel(APP,'Record 4 seconds and transcribe locally? Speak after OK.'): return
         self.busy=True; self.status.set('Testing microphone — speak now (4 seconds)…'); self.started=time.monotonic(); self.level=0; self.show_overlay('recording')
         language=settings['language']
+        frames=[]
+        def callback(data,*_):
+            raw=bytes(data); frames.append(raw)
+            samples=memoryview(raw).cast('h')
+            self.level=math.sqrt(sum(v*v for v in samples)/max(1,len(samples)))/32768
+        try:
+            stream,rate=microphones.start(self.microphone,callback)
+        except Exception as error:
+            self.events.put(('test_error',str(error)))
+            return
         def run():
-            rate=16000; frames=[]
-            def callback(data,*_):
-                raw=bytes(data); frames.append(raw)
-                samples=memoryview(raw).cast('h'); self.level=math.sqrt(sum(v*v for v in samples)/max(1,len(samples)))/32768
             try:
-                with sd.RawInputStream(samplerate=rate,channels=1,dtype='int16',callback=callback): time.sleep(4)
-            except Exception:
-                frames.clear(); rate=int(sd.query_devices(kind='input')['default_samplerate'])
-                with sd.RawInputStream(samplerate=rate,channels=1,dtype='int16',callback=callback): time.sleep(4)
+                time.sleep(4)
+                stream.stop()
+            finally:
+                stream.close()
+            if not frames: raise RuntimeError('No microphone data. Click Refresh and try the WASAPI input.')
             buf=io.BytesIO()
             with wave.open(buf,'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(b''.join(frames)+b'\0'*(rate//2))
             self.events.put(('test_processing',None))
@@ -385,23 +467,60 @@ class App:
         if not tinyasr_engine.ready(ROOT,settings['language']):
             self.root.deiconify(); self.status.set('Check local model files and restart.'); return
         self.record_language=settings['language']
-        self.target=target; self.frames=[]
+        self.target=target
+        self.live_blocked=False
+        if MAC: self.frames=[]
+        else: self.audio_queue=queue.SimpleQueue()
         try:
-            self.rate=16000
-            try: self.stream=sd.RawInputStream(samplerate=self.rate,channels=1,dtype='int16',callback=self.audio_callback)
-            except Exception:
-                self.rate=int(sd.query_devices(kind='input')['default_samplerate'])
-                self.stream=sd.RawInputStream(samplerate=self.rate,channels=1,dtype='int16',callback=self.audio_callback)
-            self.stream.start(); self.recording=True; self.status.set('Recording… release shortcut to transcribe.')
+            self.stream,self.rate=microphones.start(self.microphone,self.audio_callback)
+            self.recording=True; self.status.set('Recording… release shortcut to transcribe.')
             self.level=0; self.started=time.monotonic(); self.show_overlay('recording'); self.stop_timer=self.root.after(120000,self.stop)
-        except Exception as e: self.status.set(str(e)); self.recording=False; self.hide_overlay()
+            if not MAC:
+                self.status.set('Live dictation in progress…')
+                source, rate, language = self.audio_queue, self.rate, self.record_language
+                def recognize():
+                    try:
+                        result=tinyasr_engine.live(ROOT,source,rate,language,
+                            lambda text:self.events.put(('live_text',text)))
+                        self.events.put(('live_done',result))
+                    except Exception as error:
+                        self.events.put(('live_error',str(error)))
+                threading.Thread(target=recognize,daemon=True).start()
+        except Exception as e:
+            self.status.set(str(e))
+            if self.recording: self.stop()
+            else: self.root.deiconify()
+            self.busy=False
+            self.hide_overlay()
+
+    def type_live(self,text):
+        if self.live_blocked: return
+        self.typing=True
+        try:
+            self.live_blocked=not live_windows.insert(text,self.target)
+        except Exception:
+            self.live_blocked=True
+        finally:
+            self.typing=False
+        if self.live_blocked:
+            self.status.set('Typing paused. Full text will be copied on release.')
+
+
     def stop(self):
         if not self.recording:return
         self.recording=False
         if self.stop_timer is not None:
             self.root.after_cancel(self.stop_timer); self.stop_timer=None
-        try: self.stream.stop(); self.stream.close()
+        try: self.stream.stop()
         except Exception: pass
+        try: self.stream.close()
+        except Exception: pass
+        if not MAC:
+            self.audio_queue.put(None)
+            self.busy=True
+            self.show_overlay('processing')
+            self.status.set('Finishing dictation…')
+            return
         raw=b''.join(self.frames); self.frames=[]
         if len(raw)<self.rate//2: self.status.set('Recording too short.'); self.hide_overlay(); return
         buf=io.BytesIO()
@@ -410,10 +529,31 @@ class App:
         self.busy=True; self.show_overlay('processing'); self.status.set('Transcribing locally…')
         self.worker(lambda:tinyasr_engine.transcribe(ROOT,buf.getvalue(),language),'transcript')
     def poll(self):
+        # A failed audio callback must never disable future tray commands.
+        try:
+            self.process_events()
+        finally:
+            if not getattr(self,'closing',False):
+                self.root.after(80,self.poll)
+
+    def process_events(self):
         try:
             while True:
                 kind,val=self.events.get_nowait()
-                if kind=='win_diag':self.windows_diag(*val)
+                if kind=='live_text':
+                    self.type_live(val)
+                elif kind in ('live_done','live_error'):
+                    if self.recording: self.stop()
+                    self.busy=False
+                    self.hide_overlay()
+                    if kind=='live_error':
+                        self.status.set(val)
+                        self.tray.notify(val[:240],APP)
+                    else:
+                        pyperclip.copy(val)
+                        self.status.set('Full transcript copied.' if not self.live_blocked else 'Typing interrupted. Full text copied.')
+                        if self.live_blocked: self.tray.notify('Typing interrupted. Full text copied.',APP)
+                elif kind=='win_diag':self.windows_diag(*val)
                 elif kind=='key_diag':self.handle_diag(val)
                 elif kind=='local_key_diag':self.handle_diag(val,local=True)
                 elif kind=='key_diag_error':self.status.set(val)
@@ -422,19 +562,24 @@ class App:
                 elif kind=='start_mac':
                     if not self.diag_mode and time.monotonic()>self.diag_suppress_until:self.start(foreground())
                 elif kind=='stop':self.stop()
-                elif kind=='show':self.root.deiconify();self.root.lift()
+                elif kind=='show':self.show()
                 elif kind=='quit':
                     if MAC: self.local_recorder.stop()
                     if MAC and self.hook: self.hook.stop()
-                    self.tray.stop();self.root.destroy();return
+                    self.closing=True
+                    try:
+                        self.tray.stop()
+                    finally:
+                        self.root.destroy()
+                    return
                 elif kind=='transcript_error':self.busy=False;self.hide_overlay();self.status.set(val);self.tray.notify(val[:240],APP)
                 elif kind=='error':self.status.set(val);self.tray.notify(val[:240],APP)
                 elif kind=='install_progress':self.status.set(val)
                 elif kind=='installed':self.busy=False;self.status.set('TinyASR ready for the installed language.');self.language_status()
-                elif kind=='install_error':self.busy=False;self.status.set('Offline installation failed.');messagebox.showerror(APP,val)
+                elif kind=='install_error':self.busy=False;self.status.set('Offline installation failed: '+val)
                 elif kind=='test_processing':self.show_overlay('processing');self.status.set('Testing audio transcription…')
-                elif kind=='test_error':self.busy=False;self.hide_overlay();self.status.set(val);messagebox.showerror('Audio test failed',val)
-                elif kind=='test':self.busy=False;self.hide_overlay();self.status.set('Audio test successful: '+val);messagebox.showinfo('Audio test successful',val)
+                elif kind=='test_error':self.busy=False;self.hide_overlay();self.status.set('Audio test failed: '+val)
+                elif kind=='test':self.busy=False;self.hide_overlay();self.status.set('Audio test successful: '+val)
                 elif kind=='transcript':
                     self.busy=False;self.hide_overlay();pyperclip.copy(val)
                     if foreground()==self.target:
@@ -442,7 +587,15 @@ class App:
                     else:self.status.set('Focus changed — transcript copied. Use your paste shortcut.');self.tray.notify('Focus changed. Use your paste shortcut to paste.',APP)
         except queue.Empty:pass
         except Exception as e:self.busy=False;self.hide_overlay();self.status.set(str(e))
-        self.root.after(80,self.poll)
+        if not MAC and self.recording:
+            if not self.live_blocked and (live_windows.target()!=self.target or
+                                          ctypes.windll.user32.GetAsyncKeyState(1)&0x8000):
+                self.live_blocked=True
+            # Read the complete chord after the atomic Unicode input batch,
+            # ignoring intermediate modifier-up events generated by SendInput.
+            if self.pressed and not keyboard.is_pressed(settings['hotkey']):
+                self.pressed=False
+                self.stop()
 
 if __name__=='__main__':
     App().root.mainloop()
