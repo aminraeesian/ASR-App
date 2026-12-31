@@ -12,7 +12,7 @@ if MAC:
     from Foundation import NSObject, NSUserNotification, NSUserNotificationCenter
     import plistlib
 else:
-    import keyboard, winreg, pystray, live_windows, overlay_win
+    import keyboard, winreg, pystray, live_windows, overlay_win, input_manager
 from PIL import Image, ImageDraw
 
 APP='Tiny Voice'; ROOT=(Path.home()/'Library'/'Application Support' if MAC else Path(os.environ['APPDATA']))/'TinyVoice'; ROOT.mkdir(parents=True,exist_ok=True)
@@ -65,7 +65,10 @@ class App:
         self.events=queue.Queue(); self.lock=threading.Lock(); self.recording=False; self.busy=False; self.stream=None; self.typing=False; self.hook=None; self.target=0; self.pressed=False; self.level=0.0; self.started=0; self.stop_timer=None; self.overlay_mode=None
         self.diag_mode=None; self.diag_timer=None; self.diag_candidate=None; self.diag_matches=0; self.diag_down=False; self.diag_suppress_until=time.monotonic(); self.hook_ok=False
         self.local_recorder=LocalRecorder(self.events) if MAC else None
+        self.inputs=None if MAC else input_manager.Manager(self.events)
+        self.mic_names=[]
         self.build_panel()
+        if self.inputs: self.inputs.launch()
         self.init_overlay()
         self.root.protocol('WM_DELETE_WINDOW',self.hide)
         self.root.after(15,self.poll)
@@ -177,8 +180,11 @@ class App:
         self.show_mic()
         self.status.set('Microphone changed. Click Save to keep it.')
 
-    def show_mic(self):
-        name=self.microphone.rsplit(' [',1)[0] or 'System default'
+    def show_mic(self,active=None):
+        current=active or (self.microphone if self.microphone in self.mic_names else '')
+        if not current and self.microphone and self.mic_names:
+            current=self.mic_names[0]
+        name=current.rsplit(' [',1)[0] or ('System default' if MAC else 'Windows default')
         if name.startswith('Headset ('):
             name=name[9:].removesuffix(')')
         self.mic_button.configure(text=name if len(name)<=22 else name[:20]+'…')
@@ -187,22 +193,37 @@ class App:
         if self.busy or self.recording:
             self.status.set('Finish recording or testing before refreshing.')
             return
+        if self.inputs:
+            if rescan:
+                self.inputs.refresh()
+                self.status.set('Checking microphones…')
+            else:
+                self.show_mic()
+            return
+        self.update_mics(microphones.ordered(microphones.devices(rescan),''),None)
+
+    def update_mics(self,names,active):
+        old=self.mic_names
+        self.mic_names=names
         self.mic_menu.delete(0,'end')
-        self.mic_menu.add_command(label='System default',command=lambda:self.select_mic(''))
-        self.show_mic()
-        try:
-            if rescan: microphones.devices(refresh=True)
-            names=microphones.available()
-            for name in names:
-                self.mic_menu.add_command(label=name,command=lambda key=name:self.select_mic(key))
-            if not names:
-                self.status.set('No microphone found. Connect one and click Refresh.')
-            elif self.microphone and self.microphone not in names:
-                self.status.set('Microphone disconnected. Choose another or reconnect.')
-            elif rescan:
-                self.status.set('Microphone list updated.')
-        except Exception as error:
-            self.status.set(str(error))
+        default='System default' if MAC else 'Windows default'
+        self.mic_menu.add_command(label=default,command=lambda:self.select_mic(''))
+        for name in names:
+            self.mic_menu.add_command(label=name,command=lambda key=name:self.select_mic(key))
+        self.show_mic(active)
+        if not names:
+            self.mic_button.configure(text='No microphone')
+            self.status.set('Waiting for a microphone…')
+        elif self.microphone and (self.microphone not in names or (active and active!=self.microphone)):
+            self.status.set('Using a backup microphone. Your preferred input is saved.')
+        elif self.microphone and self.microphone not in old and old:
+            self.status.set('Preferred microphone reconnected.')
+        elif self.status.get() in ('Checking microphones…','Waiting for a microphone…'):
+            self.status.set('Microphone ready.')
+
+    def open_mic(self,callback):
+        backend=self.inputs or microphones
+        return backend.start(self.microphone,callback)
 
     def languages(self):
         return DEFAULT_LANGUAGES
@@ -441,7 +462,7 @@ class App:
             samples=memoryview(raw).cast('h')
             self.level=math.sqrt(sum(v*v for v in samples)/max(1,len(samples)))/32768
         try:
-            stream,rate=microphones.start(self.microphone,callback)
+            stream,rate=self.open_mic(callback)
         except Exception as error:
             self.events.put(('test_error',str(error)))
             return
@@ -472,7 +493,7 @@ class App:
         if MAC: self.frames=[]
         else: self.audio_queue=queue.SimpleQueue()
         try:
-            self.stream,self.rate=microphones.start(self.microphone,self.audio_callback)
+            self.stream,self.rate=self.open_mic(self.audio_callback)
             self.recording=True; self.status.set('Recording… release shortcut to transcribe.')
             self.level=0; self.started=time.monotonic(); self.show_overlay('recording'); self.stop_timer=self.root.after(120000,self.stop)
             if not MAC:
@@ -540,7 +561,9 @@ class App:
         try:
             while True:
                 kind,val=self.events.get_nowait()
-                if kind=='live_text':
+                if kind=='inputs': self.update_mics(*val)
+                elif kind=='mic_error': self.status.set(val)
+                elif kind=='live_text':
                     self.type_live(val)
                 elif kind in ('live_done','live_error'):
                     if self.recording: self.stop()
@@ -566,6 +589,7 @@ class App:
                 elif kind=='quit':
                     if MAC: self.local_recorder.stop()
                     if MAC and self.hook: self.hook.stop()
+                    if getattr(self,"inputs",None): self.inputs.close()
                     self.closing=True
                     try:
                         self.tray.stop()

@@ -6,3 +6,4 @@ Pillow>=10,<13
 pyinstaller>=6,<7
 pyobjc-framework-Quartz>=10; sys_platform == "darwin"
 pyobjc-framework-Cocoa>=10; sys_platform == "darwin"
+pycaw==20260927; sys_platform == "win32"

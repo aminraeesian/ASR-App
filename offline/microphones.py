@@ -25,45 +25,45 @@ def devices(refresh=False):
     return inputs
 
 
-def available():
-    return sorted(devices(),key=lambda name: ('[Windows WASAPI]' not in name,name))
+def ordered(inputs, preferred, avoid=()):
+    """Prefer the saved endpoint, then Windows default, then other inputs."""
+    keys = sorted(inputs, key=lambda key: ('[Windows WASAPI]' not in key,key))
+    default = sd.default.device[0]
+    keys.sort(key=lambda key: (key in avoid, key != preferred,
+                               all(d['index'] != default for d in inputs[key])))
+    return keys
 
 
-def resolve(selection):
-    if not selection:
-        try:
-            return sd.query_devices(kind='input')
-        except sd.PortAudioError as exc:
-            raise RuntimeError('No default microphone. Connect one and click Refresh.') from exc
-    matches = devices().get(selection, [])
-    if not matches:
-        raise RuntimeError('Selected microphone disconnected. Reconnect or choose another input.')
-    if len(matches)>1:
-        raise RuntimeError('Multiple microphones share this name. Rename one in system settings.')
-    return matches[0]
+def open_input(inputs, preferred, callback, avoid=(), retry=False, cancelled=lambda:False):
+    error = None
+    for key in ordered(inputs,preferred,avoid):
+        for device in inputs[key]:
+            for rate in dict.fromkeys((16000,int(device['default_samplerate']))):
+                if cancelled():
+                    return None
+                stream = None
+                try:
+                    latency = 'low' if not retry and device.get('default_high_input_latency',0) > .04 else None
+                    stream = sd.RawInputStream(device=device['index'],samplerate=rate,
+                                               latency=latency,channels=1,dtype='int16',callback=callback)
+                    if cancelled():
+                        stream.close()
+                        return None
+                    stream.start()
+                    return stream,rate,key
+                except sd.PortAudioError as exc:
+                    if stream is not None:
+                        stream.close(ignore_errors=True)
+                    error = exc
+    if error:
+        raise RuntimeError(f"Cannot open any available microphone. {error}") from error
+    raise RuntimeError("No microphone available. Waiting for a connection.")
 
 
 def start(selection,callback):
     for attempt in range(2):
-        if attempt:
-            devices(refresh=True)
         try:
-            device = resolve(selection)
+            stream,rate,_=open_input(devices(refresh=bool(attempt)),selection,callback,retry=bool(attempt))
+            return stream,rate
         except (RuntimeError,sd.PortAudioError):
             if attempt: raise
-            continue
-        for rate in dict.fromkeys((16000,int(device['default_samplerate']))):
-            stream = None
-            try:
-                # Reduce large legacy input buffers; keep the driver's normal
-                # setting on low-latency devices and on the retry path.
-                latency = 'low' if not attempt and device.get('default_high_input_latency',0) > .04 else None
-                stream = sd.RawInputStream(device=device['index'],samplerate=rate,
-                                           latency=latency,channels=1,dtype='int16',callback=callback)
-                stream.start()
-                return stream, rate
-            except sd.PortAudioError as exc:
-                if stream is not None:
-                    stream.close()
-                error = exc
-    raise RuntimeError(f"Cannot open microphone. Click Refresh or choose another device. {error}") from error
