@@ -1,6 +1,6 @@
 import queue
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import tiny_voice as app
 
 
@@ -30,3 +30,15 @@ class TrayTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ui.poll()
         ui.root.after.assert_called_once_with(15,ui.poll)
+
+    def test_toggle_notifications_keeps_status(self):
+        ui=self.ui
+        with patch.dict(app.settings,notifications=False):
+            ui.events.put(('error','Test message'))
+            ui.process_events()
+            ui.status.set.assert_called_with('Test message')
+            ui.tray.notify.assert_not_called()
+            app.settings['notifications']=True
+            ui.events.put(('error','Second message'))
+            ui.process_events()
+            ui.tray.notify.assert_called_once_with('Second message',app.APP)

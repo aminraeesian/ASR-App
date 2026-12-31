@@ -13,11 +13,31 @@ if MAC:
     import plistlib
 else:
     import keyboard, winreg, pystray, live_windows, overlay_win, input_manager
-from PIL import Image, ImageDraw
+    from functools import lru_cache
+
+    # Standard Windows scan codes do not change when the input language changes.
+    PHYSICAL_NAMES = {
+        code: key
+        for first, row in ((2, '1234567890'), (16, 'qwertyuiop'),
+                           (30, 'asdfghjkl'), (44, 'zxcvbnm'))
+        for code, key in enumerate(row, first)
+    }
+    PHYSICAL_CODES = {name:code for code,name in PHYSICAL_NAMES.items()}
+
+    @lru_cache(maxsize=64)
+    def windows_hotkey(combo):
+        # keyboard accepts a chord with numeric scan codes and named modifiers.
+        keys = combo.split('+')
+        chord = tuple(PHYSICAL_CODES.get(key,key) for key in keys)
+        keyboard.parse_hotkey(chord)  # Validate before saving.
+        # is_pressed parses its argument again, so pass the flat chord.
+        return chord
+
+from branding import VERSION, PALETTE, icon
 
 APP='Tiny Voice'; ROOT=(Path.home()/'Library'/'Application Support' if MAC else Path(os.environ['APPDATA']))/'TinyVoice'; ROOT.mkdir(parents=True,exist_ok=True)
 CFG=ROOT/'settings.json'
-DEFAULT=dict(microphone='',hotkey='ctrl+space', language='Persian', autostart=False, overlay=True, copy_transcript=False)
+DEFAULT=dict(microphone='',hotkey='ctrl+space', language='Persian', autostart=False, overlay=True, notifications=True, copy_transcript=False)
 try: settings={**DEFAULT,**json.loads(CFG.read_text(encoding='utf-8'))}
 except Exception: settings=DEFAULT.copy()
 def foreground():
@@ -61,22 +81,29 @@ def mac_autostart(enabled):
 
 class App:
     def __init__(self):
-        self.root=tk.Tk(); self.root.title(APP+' 2.1'); self.root.resizable(False,False)
+        self.root=tk.Tk(); self.root.title(APP+' '+VERSION); self.root.resizable(False,False)
         self.events=queue.Queue(); self.lock=threading.Lock(); self.recording=False; self.busy=False; self.stream=None; self.typing=False; self.hook=None; self.target=0; self.pressed=False; self.level=0.0; self.started=0; self.stop_timer=None; self.overlay_mode=None
         self.diag_mode=None; self.diag_timer=None; self.diag_candidate=None; self.diag_matches=0; self.diag_down=False; self.diag_suppress_until=time.monotonic(); self.hook_ok=False
         self.local_recorder=LocalRecorder(self.events) if MAC else None
         self.inputs=None if MAC else input_manager.Manager(self.events)
         self.mic_names=[]
         self.last_transcript=None
+        self.icons={state:icon(state) for state in PALETTE}
+        self.icon_state=None
+        self.window_icons=[]
+        for size in (16,32,48,64):
+            data=io.BytesIO()
+            icon(size=size).save(data,format='PNG')
+            self.window_icons.append(tk.PhotoImage(data=data.getvalue()))
+        self.root.iconphoto(True,*self.window_icons)
         self.build_panel()
         if self.inputs: self.inputs.launch()
         self.init_overlay()
         self.root.protocol('WM_DELETE_WINDOW',self.hide)
         self.root.after(15,self.poll)
-        img=Image.new('RGB',(64,64),'#087c71'); d=ImageDraw.Draw(img); d.rounded_rectangle((23,9,41,39),radius=9,fill='white'); d.arc((16,17,48,48),0,180,fill='white',width=4); d.line((32,48,32,56),fill='white',width=4)
         if MAC: self.tray=MacTray(self.events)
         else:
-            self.tray=pystray.Icon(APP,img,APP,pystray.Menu(
+            self.tray=pystray.Icon(APP,self.icons[None],APP+" "+VERSION,pystray.Menu(
                 pystray.MenuItem('Settings',lambda *_:self.events.put(('show',None)),default=True),
                 pystray.MenuItem('Copy last transcript',lambda *_:self.events.put(('copy_last',None)),
                                  enabled=lambda item:bool(self.last_transcript)),
@@ -107,6 +134,7 @@ class App:
         self.status=tk.StringVar(value='Hold '+settings['hotkey']+' to dictate.')
         self.lang_status=tk.StringVar()
         self.auto=tk.BooleanVar(value=settings['autostart'])
+        self.notifications_enabled=tk.BooleanVar(value=settings['notifications'])
         self.copy_enabled=tk.BooleanVar(value=settings['copy_transcript'])
         self.overlay_enabled=tk.BooleanVar(value=settings['overlay'])
         style=ttk.Style(self.root)
@@ -132,12 +160,10 @@ class App:
                 cursor='hand2',padx=11,pady=6)
 
         head=row()
-        logo=tk.Canvas(head,width=32,height=32,bg=white,highlightthickness=0)
-        logo.pack(side='left')
-        for i,h in enumerate((4,9,13,7,3)):
-            x=4+i*6
-            logo.create_line(x,16-h,x,16+h,width=4,capstyle='round',fill=accent)
+        tk.Label(head,image=self.window_icons[1],bg=white,bd=0).pack(side='left')
+        self.version_label=tk.Label(head,text='v'+VERSION,font=('Segoe UI',9),bg=white,fg=muted)
         tk.Label(head,text=APP,font=('Segoe UI',16,'bold'),bg=white,fg=ink).pack(side='left',padx=6)
+        self.version_label.pack(side='left',pady=(5,0))
         tk.Label(head,textvariable=self.lang_status,bg='#e0f6ef',fg=accent,
                  font=('Segoe UI',9,'bold'),padx=9,pady=3).pack(side='right')
         language=row(16)
@@ -164,6 +190,7 @@ class App:
         options=row(14)
         ttk.Checkbutton(options,text='Start at login',variable=self.auto).pack(side='left')
         ttk.Checkbutton(options,text='Recording overlay',variable=self.overlay_enabled).pack(side='right')
+        ttk.Checkbutton(row(7),text='Notifications',variable=self.notifications_enabled).pack(side='left')
         if not MAC:
             clipboard=row(7)
             ttk.Checkbutton(clipboard,text='Copy transcript to clipboard',variable=self.copy_enabled).pack(side='left')
@@ -256,7 +283,18 @@ class App:
         self.canvas.pack()
         self.root.after(45,self.animate_overlay)
 
+    def set_tray_state(self,mode):
+        if MAC or self.icon_state==mode: return
+        try:
+            self.tray.icon=self.icons[mode]
+            self.tray.title=APP+' '+VERSION+' • '+(mode or 'ready').capitalize()
+            self.icon_state=mode
+        except (OSError,ValueError):
+            # Explorer may be restarting. Dictation must continue independently.
+            self.icon_state='unknown'
+
     def show_overlay(self,mode):
+        self.set_tray_state(mode)
         self.overlay_mode=mode
         if not settings['overlay']: return
         width,height=self.overlay_size
@@ -280,6 +318,7 @@ class App:
         overlay_win.rounded(hwnd,width,height)
 
     def hide_overlay(self):
+        self.set_tray_state(None)
         self.overlay_mode=None
         self.overlay.withdraw()
 
@@ -326,13 +365,13 @@ class App:
         try:
             if self.diag_mode:
                 name=(event.name or '').lower(); aliases={'left ctrl':'ctrl','right ctrl':'ctrl','left shift':'shift','right shift':'shift','left alt':'alt','right alt':'alt','left windows':'windows','right windows':'windows'}
-                name=aliases.get(name,name)
+                name=PHYSICAL_NAMES.get(event.scan_code,aliases.get(name,name))
                 self.events.put(('win_diag',(event.event_type,event.scan_code,name)))
                 return
             if self.typing: return
             if (self.recording or self.busy) and event.event_type=='down' and event.name=='tab':
                 self.live_blocked=True
-            active=keyboard.is_pressed(settings['hotkey'])
+            active=keyboard.is_pressed(windows_hotkey(settings['hotkey']))
             if active and event.event_type=='down' and not self.pressed:
                 self.pressed=True; self.events.put(('start',live_windows.target()))
             elif not active and self.pressed and not self.recording:
@@ -364,7 +403,7 @@ class App:
         self.diag_mode=None; self.diag_candidate=None; self.pressed=False; self.diag_suppress_until=time.monotonic()+.35; self.status.set(msg)
     def commit_hotkey(self,code,combo):
         try:
-            parsed=mac_keys(combo) if MAC else keyboard.parse_hotkey(combo)
+            parsed=mac_keys(combo) if MAC else windows_hotkey(combo)
         except Exception as e:
             self.status.set('Invalid shortcut: '+str(e)); return False
         # Update the same StringVar read by Test Hotkey and Save, regardless of disk status.
@@ -427,7 +466,7 @@ class App:
             if action=='down' and combo:
                 try:
                     target=self.vars['hotkey'].get()
-                    match=(mac_keys(combo)==mac_keys(target)) if MAC else (keyboard.parse_hotkey(combo)==keyboard.parse_hotkey(target) or set(combo.split('+'))==set(target.split('+')))
+                    match=(mac_keys(combo)==mac_keys(target)) if MAC else (windows_hotkey(combo)==windows_hotkey(target) or set(combo.split('+'))==set(target.split('+')))
                 except Exception: match=False
                 if match and not self.diag_down: self.diag_down=True; self.diag_candidate=(code,combo); self.status.set('Release to finish the test.')
                 elif not self.diag_down: self.status.set('Global keys received, but shortcut does not match. Try again.')
@@ -437,10 +476,10 @@ class App:
         if self.recording or self.busy: return False
         if self.diag_mode: self.end_diag('Shortcut capture stopped.')
         try:
-            hot=self.vars['hotkey'].get().strip().lower(); mac_keys(hot) if MAC else keyboard.parse_hotkey(hot)
+            hot=self.vars['hotkey'].get().strip().lower(); mac_keys(hot) if MAC else windows_hotkey(hot)
             if ',' in hot: raise ValueError('Use a single key combination, e.g. ctrl+space')
             if self.vars['language'].get() not in self.languages(): raise ValueError('Select a valid language from the dropdown.')
-            settings.update(microphone=self.microphone,hotkey=hot,language=self.vars['language'].get(),autostart=self.auto.get(),overlay=self.overlay_enabled.get(),copy_transcript=self.copy_enabled.get())
+            settings.update(microphone=self.microphone,hotkey=hot,language=self.vars['language'].get(),autostart=self.auto.get(),overlay=self.overlay_enabled.get(),notifications=self.notifications_enabled.get(),copy_transcript=self.copy_enabled.get())
             CFG.write_text(json.dumps(settings,indent=2),encoding='utf-8')
             if MAC:
                 mac_autostart(self.auto.get())
@@ -527,6 +566,10 @@ class App:
             self.busy=False
             self.hide_overlay()
 
+    def notify(self,message,title):
+        if settings['notifications']:
+            self.tray.notify(message,title)
+
     def copy_last(self):
         if not self.last_transcript:
             return False
@@ -552,14 +595,14 @@ class App:
         self.remember(text)
         if settings['copy_transcript']:
             if not self.copy_last():
-                self.tray.notify('Clipboard unavailable. Use Copy last to retry.',APP)
+                self.notify('Clipboard unavailable. Use Copy last to retry.',APP)
                 return
             message='Full transcript copied.'
         else:
             message='Use Copy last to recover the full text.'
         if self.live_blocked:
             message='Typing interrupted. '+message
-            self.tray.notify(message,APP)
+            self.notify(message,APP)
         elif not settings['copy_transcript']:
             message='Dictation complete. Clipboard unchanged.'
         self.status.set(message)
@@ -614,9 +657,9 @@ class App:
                 kind,val=self.events.get_nowait()
                 if kind=='copy_last':
                     if self.copy_last():
-                        self.tray.notify('Last transcript copied.',APP)
+                        self.notify('Last transcript copied.',APP)
                     else:
-                        self.tray.notify('Could not copy. Try again in Settings.',APP)
+                        self.notify('Could not copy. Try again in Settings.',APP)
                 elif kind=='inputs': self.update_mics(*val)
                 elif kind=='mic_error': self.status.set(val)
                 elif kind=='live_text':
@@ -632,7 +675,7 @@ class App:
                             self.remember(partial)
                             val='Recognition interrupted. Use Copy last for the partial text.'
                         self.status.set(val)
-                        self.tray.notify(val[:240],APP)
+                        self.notify(val[:240],APP)
                     else:
                         self.finish_live(val)
                 elif kind=='win_diag':self.windows_diag(*val)
@@ -655,8 +698,8 @@ class App:
                     finally:
                         self.root.destroy()
                     return
-                elif kind=='transcript_error':self.busy=False;self.hide_overlay();self.status.set(val);self.tray.notify(val[:240],APP)
-                elif kind=='error':self.status.set(val);self.tray.notify(val[:240],APP)
+                elif kind=='transcript_error':self.busy=False;self.hide_overlay();self.status.set(val);self.notify(val[:240],APP)
+                elif kind=='error':self.status.set(val);self.notify(val[:240],APP)
                 elif kind=='install_progress':self.status.set(val)
                 elif kind=='installed':self.busy=False;self.status.set('TinyASR ready for the installed language.');self.language_status()
                 elif kind=='install_error':self.busy=False;self.status.set('Offline installation failed: '+val)
@@ -667,7 +710,7 @@ class App:
                     self.busy=False;self.hide_overlay();pyperclip.copy(val)
                     if foreground()==self.target:
                         paste(); self.status.set('Pasted. Transcript is also on clipboard.')
-                    else:self.status.set('Focus changed — transcript copied. Use your paste shortcut.');self.tray.notify('Focus changed. Use your paste shortcut to paste.',APP)
+                    else:self.status.set('Focus changed — transcript copied. Use your paste shortcut.');self.notify('Focus changed. Use your paste shortcut to paste.',APP)
         except queue.Empty:pass
         except Exception as e:self.busy=False;self.hide_overlay();self.status.set(str(e))
         if not MAC and self.recording:
@@ -676,7 +719,7 @@ class App:
                 self.live_blocked=True
             # Read the complete chord after the atomic Unicode input batch,
             # ignoring intermediate modifier-up events generated by SendInput.
-            if self.pressed and not keyboard.is_pressed(settings['hotkey']):
+            if self.pressed and not keyboard.is_pressed(windows_hotkey(settings['hotkey'])):
                 self.pressed=False
                 self.stop()
 

@@ -28,7 +28,7 @@ class ShortcutTests(unittest.TestCase):
         for key in keys:
             name = key.lstrip("-")
             event = app.keyboard.KeyboardEvent("up" if key.startswith("-") else "down",
-                                               {"ctrl":29,"alt":56,"a":30}[name], name)
+                                               {"ctrl":29,"alt":56,"a":30,"z":44,"ظ":44,"ش":30,"۱":2}[name], name)
             self.ui.on_key(event)
         for _ in keys:
             kind, data = self.ui.events.get_nowait()
@@ -53,3 +53,33 @@ class ShortcutTests(unittest.TestCase):
     def test_single_modifier(self):
         self.send("ctrl", "-ctrl")
         self.assertFalse(self.cfg.exists())
+
+    def test_persian_record_english_test(self):
+        self.send("ctrl","ظ","-ظ","-ctrl")
+        self.assertEqual(json.loads(self.cfg.read_text())["hotkey"],"ctrl+z")
+        self.ui.begin_diag("test")
+        self.send("ctrl","z","-z","-ctrl")
+        self.assertEqual(self.ui.diag_matches,1)
+
+    def test_persian_number(self):
+        self.send("ctrl","۱","-۱","-ctrl")
+        self.assertEqual(json.loads(self.cfg.read_text())["hotkey"],"ctrl+1")
+
+    def test_runtime_physical_key(self):
+        self.send("ctrl","ش","-ش","-ctrl")
+        self.ui.typing=False
+        with patch.object(app.keyboard,"is_pressed",side_effect=[True,False]) as pressed, patch.object(app.live_windows,"target",return_value=(2,3)):
+            for action in ("down","up"):
+                self.ui.on_key(app.keyboard.KeyboardEvent(action,30,"ش"))
+            self.assertEqual(pressed.call_args.args[0],("ctrl",30))
+            self.assertEqual(self.ui.events.get_nowait(),("start",(2,3)))
+            self.assertEqual(self.ui.events.get_nowait(),("stop",None))
+
+    def test_requires_both_physical_keys(self):
+        chord=app.windows_hotkey("ctrl+z")
+        with patch.object(app.keyboard._listener,"start_if_necessary"), patch.object(app.keyboard,"_pressed_events",{29:True}) as held:
+            self.assertFalse(app.keyboard.is_pressed(chord))
+            held[44]=True
+            self.assertTrue(app.keyboard.is_pressed(chord))
+            del held[29]
+            self.assertFalse(app.keyboard.is_pressed(chord))
